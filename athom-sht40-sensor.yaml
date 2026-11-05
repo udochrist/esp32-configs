@@ -5,7 +5,7 @@ substitutions:
   room: ""
   device_description: "athom sht40 temperature and humidity sensor"
   project_name: "China Athom Technology.Temperature Humidity Sensor"
-  project_version: "1.0.7"
+  project_version: "1.0.11"
   update_interval: 5s
   # Define a domain for this device to use. i.e. iot.home.lan (so device will appear as athom-smart-plug-v2.iot.home.lan in DNS/DHCP logs)
   dns_domain: ".local"
@@ -39,7 +39,7 @@ esphome:
   comment: "${device_description}"
   area: "${room}"
   name_add_mac_suffix: true
-  min_version: 2025.7.0
+  min_version: 2026.10.0
   project:
     name: "${project_name}"
     version: "${project_version}"
@@ -73,9 +73,11 @@ esp32:
       CONFIG_ESP_TASK_WDT_TIMEOUT_S: "10"
 
 preferences:
+  id: preferences_component
   flash_write_interval: 1min
 
 api:
+  id: api_component
   # reboot_timeout: 0s
   # Only enable BLE tracking when wifi is up and api is connected
   # Gives single-core ESP32-C3 devices time to manage wifi and authenticate with api
@@ -93,21 +95,47 @@ api:
 
 ota:
   - platform: esphome
+    id: ota_esphome
+  # Enables OTA firmware flashing from a URL (used by the update component below)
+  - platform: http_request
+    id: ota_http_request
+
+# Required by the ota http_request platform and the update component.
+# verify_ssl: false skips TLS cert validation to reduce heap/RAM pressure during
+# the download; the manifest's MD5 still verifies firmware integrity before flashing.
+http_request:
+  id: http_request_component
+  verify_ssl: false
+
+update:
+  # Managed updates via HTTP request: periodically checks the published manifest
+  # and exposes a "Firmware Update" entity, pointing at this device's GitHub Pages
+  # manifest. Pages URLs avoid the redirect/buffer issues of Release download URLs.
+  - platform: http_request
+    id: update_http_request
+    name: "Firmware Update"
+    source: https://athom-tech.github.io/esp32-configs/firmware/athom-sht40-sensor.manifest.json
+    # update_interval defaults to 6h (how often it checks, not installs)
 
 logger:
+  id: logger_component
   baud_rate: 0  # 0 Enables logging, but disables serial-port logging to free CPU and memory
   level: ${log_level}
 
 mdns:
+  id: mdns_component
   disabled: false
 
 web_server:
+  id: web_server_component
   port: 80
 
 network:
+  id: network_component
   enable_ipv6: ${ipv6_enable}
 
 wifi:
+  id: wifi_component
   ap: {}
   fast_connect: "${wifi_fast_connect}"
   domain: "${dns_domain}"
@@ -120,11 +148,14 @@ wifi:
       - script.execute: wifi_rgb_loop
 
 captive_portal:
+  id: captive_portal_component
 
-esp32_improv:
+improv_ble:
+  id: improv_ble_component
   authorizer: none
 
 esp32_ble_tracker:
+  id: esp32_ble_tracker_component
   scan_parameters:
     # Don't auto start BLE scanning, we control it in the `api` block's automation.
     continuous: false
@@ -135,6 +166,7 @@ esp32_ble_tracker:
     # required if your device is controlling other sensors or doing PWM for lights etc.
 
 bluetooth_proxy:
+  id: bluetooth_proxy_component
   active: true
 
 dashboard_import:
@@ -180,6 +212,7 @@ sensor:
   - platform: copy
     source_id: wifi_signal_db
     name: "WiFi Signal Percent"
+    id: wifi_signal_percent
     filters:
       - lambda: return min(max(2 * (x + 100.0), 0.0), 100.0);
     unit_of_measurement: "Signal %"
@@ -223,6 +256,7 @@ number:
 binary_sensor:
   - platform: status
     name: "Status"
+    id: id_status
     entity_category: diagnostic
 
   - platform: gpio
@@ -232,6 +266,9 @@ binary_sensor:
       inverted: true
     name: "Power Button"
     disabled_by_default: true
+    id: power_button
+    filters:
+      - delayed_on_off: 20ms
     on_multi_click:
       - timing:
         - ON for at least 4s
@@ -240,6 +277,7 @@ binary_sensor:
 button:
   - platform: restart
     name: "Restart"
+    id: id_restart
     entity_category: config
 
   - platform: factory_reset
@@ -249,6 +287,7 @@ button:
 
   - platform: safe_mode
     name: "Safe Mode"
+    id: id_safe_mode
     internal: false
     entity_category: config
 
@@ -282,7 +321,7 @@ text_sensor:
     id: device_last_restart
     icon: mdi:clock
     entity_category: diagnostic
-    device_class: timestamp
+    # device_class: timestamp
 
 time:
   - platform: sntp

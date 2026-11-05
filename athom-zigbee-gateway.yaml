@@ -10,7 +10,7 @@ substitutions:
   # Project Name
   project_name: "China Athom Technology.Athom Zigbee Gateway"
   # Projection version denotes the release version of the yaml file, allowing checking of deployed vs latest version
-  project_version: "v2.0.6"
+  project_version: "v2.0.10"
   # Define a domain for this device to use. i.e. iot.home.lan (so device will appear as athom-smart-plug-v2.iot.home.lan in DNS/DHCP logs)
   dns_domain: ".local"
   # Set timezone of the smart plug. Useful if the plug is in a location different to the HA server. Can be entered in unix Country/Area format (i.e. "Australia/Sydney") 
@@ -39,25 +39,51 @@ esp32:
   framework:
     type: esp-idf
     version: recommended
+    sdkconfig_options:
+      # @grigi found in testing that these options resulted in better responsiveness.
+      # BLE 4.2 is supported by ALL ESP32 boards that have bluetooth, the original and derivatives.
+      CONFIG_BT_BLE_42_FEATURES_SUPPORTED: y
+      # Extend the watchdog timeout, so the device reboots if the device appears locked up for over 10 seconds.
+      CONFIG_ESP_TASK_WDT_TIMEOUT_S: "10"
+
+# Enable Home Assistant API
+api:
+  id: api_component
+  reboot_timeout: 0s
+  on_client_connected:
+     - esp32_ble_tracker.start_scan:
+        continuous: true
+  # Disable BLE tracking when there are no api connections live
+  on_client_disconnected:
+    if:
+      condition:
+        not:
+          api.connected:
+      then:
+        - esp32_ble_tracker.stop_scan:
 
 external_components:
-  - source: github://oxan/esphome-stream-server
+  - source: github://athom-tech/esp32-configs@main
+    components: [stream_server]
     refresh: 0s
 
 dashboard_import:
   package_import_url: github://athom-tech/esp32-configs/athom-zigbee-gateway.yaml
 
 esp32_ble_tracker:
+  id: esp32_ble_tracker_component
   scan_parameters:
     interval: 320ms
     window: 320ms
     active: true
 
 bluetooth_proxy:
+  id: bluetooth_proxy_component
   active: true
 
 #WT32-ETH01 Ethernet
 ethernet:
+  id: ethernet_component
   type: LAN8720
   mdc_pin: GPIO23
   mdio_pin: GPIO18
@@ -78,17 +104,36 @@ ethernet:
 
 # Enable logging
 logger:
+  id: logger_component
   baud_rate: 115200
   level: ${log_level}
-  
-# Enable Home Assistant API
-api:
-  reboot_timeout: 0s
 
 ota:
-  platform: esphome
+  - platform: esphome
+    id: ota_esphome
+  # Enables OTA firmware flashing from a URL (used by the update component below)
+  - platform: http_request
+    id: ota_http_request
+
+# Required by the ota http_request platform and the update component.
+# verify_ssl: false skips TLS cert validation to reduce heap/RAM pressure during
+# the download; the manifest's MD5 still verifies firmware integrity before flashing.
+http_request:
+  id: http_request_component
+  verify_ssl: false
+
+update:
+  # Managed updates via HTTP request: periodically checks the published manifest
+  # and exposes a "Firmware Update" entity, pointing at this device's GitHub Pages
+  # manifest. Pages URLs avoid the redirect/buffer issues of Release download URLs.
+  - platform: http_request
+    id: update_http_request
+    name: "Firmware Update"
+    source: https://athom-tech.github.io/esp32-configs/firmware/athom-zigbee-gateway.manifest.json
+    # update_interval defaults to 6h (how often it checks, not installs)
 
 web_server:
+  id: web_server_component
   port: 80
   local: True
 
@@ -108,6 +153,7 @@ switch:
 
   - platform: template
     name: "Prep the cc2652p2 for firmware update"
+    id: template_prep_the_cc2652p2_for_firmware_update
     turn_on_action:
       - script.execute: fw_update_mode
     turn_off_action:
@@ -116,6 +162,7 @@ switch:
 button:
   - platform: restart
     name: "Restart the Device"
+    id: id_restart
 
   - platform: template
     name: "Zigbee Module Restart"
@@ -140,12 +187,15 @@ binary_sensor:
   - platform: stream_server
     connected:
       name: "AthomZB Serial Connected"
+      id: stream_server_athomzb_serial_connected
 
   - platform: status
     name: "Status"
+    id: id_status
     entity_category: diagnostic
 
 mdns:
+  id: mdns_component
   services:
     - service: "_athomzb"
       protocol: "_tcp"
